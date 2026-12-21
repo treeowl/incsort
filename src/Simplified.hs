@@ -16,7 +16,6 @@ import qualified Data.Sequence as S
 import System.Random
 import Data.Sequence (index, splitAt, (|>))
 import Prelude hiding (splitAt)
---import Debug.Trace
 import Control.Exception (assert)
 import qualified Data.List as L
 import SeqInternals

@@ -18,7 +18,7 @@ common warnings
 
 library
     import:           warnings
-    exposed-modules:  Arrayish
+    exposed-modules:  Arrayish, Simplified
     other-modules: MergeSort, SeqInternals, ArrayLists
     -- other-extensions:
     build-depends:    base >=4.20,

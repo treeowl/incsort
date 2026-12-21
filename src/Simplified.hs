@@ -22,11 +22,10 @@ import Data.Sequence.Internal
   )
 import qualified Data.Sequence as S
 import System.Random
-import Data.Sequence (index, splitAt)
+import Data.Sequence (index, splitAt, (|>))
 import Prelude hiding (splitAt)
 --import Debug.Trace
 import Control.Exception (assert)
-import Data.Foldable (foldr')
 import qualified Data.List as L
 import SeqInternals
 
@@ -47,17 +46,13 @@ instance Sized (Chunk a) where
 -- Partition a sequence around a particular value, maintaining the ordering of
 -- equal values.
 partitionSeq :: Ord a => a -> Seq a -> StrictTriple (Seq a) (Seq a) (Seq a)
-partitionSeq pivot input =
-  case foldr' go (TripleS [] [] []) input of
-    TripleS less same more -> TripleS (S.fromList less) (S.fromList same) (S.fromList more)
+partitionSeq pivot input = foldl' go (TripleS S.empty S.empty S.empty) input
   where
-    go a (TripleS less same more) = case compare a pivot of
-      LT -> TripleS (a : less) same more
-      EQ -> TripleS less (a : same) more
-      GT -> TripleS less same (a : more)
+    go (TripleS less same more) a = case compare a pivot of
+      LT -> TripleS (less |> a) same more
+      EQ -> TripleS less (same |> a) more
+      GT -> TripleS less same (more |> a)
 
--- TODO: I think we want to do something special with the Nodes whose children are
--- Elems so we don't end up allocating thunks to unpack singletons.
 incSort :: Ord a => StdGen -> Seq a -> Seq a
 incSort !_g (Seq EmptyT) = S.empty
 incSort !_g s@(Seq (Single _)) = s
@@ -95,7 +90,7 @@ doSort !depth n !mSize = case n of
           !(g3, g''') = splitGen g''
 
     -- If we inline this into deepA (which would be a much more natural way to
-    -- write it), then deepA doesn't inline, which is mildly unfortunate.
+    -- write it), then deepA doesn't inline, which seems mildly unfortunate.
     {-# NOINLINE deepSplitty #-}
     deepSplitty :: Int -> Int -> StdGen -> Parted a -> (Parted a, Parted a, Parted a)
     deepSplitty prl sfl g p =
@@ -140,7 +135,7 @@ buildItem (Succ depth) mSize g !p =
   case splitGen g of { (g1, g') ->
   case splitGen g' of { (g2, g'') ->
   case splitGen g'' of { (g3, g''') ->
-    Node3 (3 * mSize) (buildItem depth mSize' g1 left) (buildItem depth mSize' g2 mid) (buildItem depth mSize' g3 right)
+    Node3 ( mSize) (buildItem depth mSize' g1 left) (buildItem depth mSize' g2 mid) (buildItem depth mSize' g3 right)
       where
         !mSize' = mSize `quot` 3
         (left, mid, right) =

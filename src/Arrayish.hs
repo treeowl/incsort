@@ -35,6 +35,8 @@ import qualified ArrayLists as AL
 import Data.Primitive.SmallArray
 import SeqInternals
 import Control.Monad.ST (runST)
+import qualified Data.Foldable as F
+import MergeSort (sortSplitArray)
 
 deriving instance Show a => Show (FingerTree a)
 deriving instance Show a => Show (Node a)
@@ -132,6 +134,10 @@ buildItem :: Ord a => Depth a b -> Int -> StdGen -> Parted a -> b
 -- more constructors for (sorted) chunks of just a few elements (e.g., 1 to 4).
 buildItem Zero !_ !_ (Single (ChunkSorted ar)) = Elem $ indexSmallArray ar 0
 buildItem Zero !_ !_ (Single (ChunkUnsorted (Single ar))) = Elem $ indexSmallArray ar 0
+-- I thought we should probably sort in this situation too, but for some reason that
+-- actually slows things down (at least for now). Interesting.
+-- buildItem depth mSize !_ (Single (ChunkUnsorted (Single ar))) = buildSmallItem depth mSize 0 (sortArray compare ar)
+buildItem depth mSize !_ (Single (ChunkSorted ar)) = buildSmallItem depth mSize 0 ar
 buildItem Zero !_ !_ !_ = error "Parted is not a singleton at the leaf"
 buildItem (Succ depth) mSize g !p =
   case splitGen g of { (g1, g') ->
@@ -145,7 +151,18 @@ buildItem (Succ depth) mSize g !p =
           case divideParted g'''' mSize' rest of { TripleS mid' right' _ ->
              (left', mid', right') }}}}}
 
+-- Build a wee thing from a sorted chunk
+buildSmallItem :: Depth a b -> Int -> Int -> SmallArray a -> b
+buildSmallItem Zero !_ i sa = Elem $ indexSmallArray sa i
+buildSmallItem (Succ depth) mSize i sa = Node3 mSize l m r
+  where
+    !l = buildSmallItem depth mSize' i sa
+    !m = buildSmallItem depth mSize' (i + mSize') sa
+    !r = buildSmallItem depth mSize' (i + 2*mSize') sa
+    mSize' = mSize `quot` 3
 
+
+{-
 -- TODO: choose sample size cutoffs much more carefully. I suspect we'll want
 -- to go up to 7-element samples at some size, and *possibly* even larger ones.
 -- My intuition: the larger the sequence, the more expensive it is to choose a
@@ -164,6 +181,7 @@ choosePivot g s
   = case uniformListR 5 (0, length s - 1) g
       of
         (candindices, g') -> (L.sort (fmap (s `index`) candindices) !! 2) :*: g'
+        -}
 
 -- Select pivots from an unordered chunk
 choosePivots :: Ord a => StdGen -> FingerTree (SmallArray a) -> StrictPair [a] StdGen
@@ -194,7 +212,8 @@ choosePivots g s =
       -- Note: if we decide to grow them indefinitely, then we have to be very
       -- careful about the rate lest we lose the desired big-O performance.
       | size_s < 1000 = (1, 1)
-      | otherwise = (3, 3)
+      | size_s < 5000 = (3,3)
+      | otherwise = (7, 3)
 
 indexUnsorted :: FingerTree (SmallArray a) -> Int -> a
 indexUnsorted ft i =
@@ -272,18 +291,6 @@ divideParted g !_i EmptyT = TripleS EmptyT EmptyT g
 divideParted g i p = assert (i >= 0) $
   case splitTreeN i p of
     Split before during after -> divideParted' g (i - size before) before during after
-{-
-      | i == size before
-      -> assert (size before + size (during `consTree` after) == size p) $
-         assert (size before == i) $
-         TripleS before (during `consTree` after) g
-      | let i' = i - size before
-      ->
-        let
-          res = divideParted' g i' before during after
-          good (TripleS l r _) = size l == i && i + size r == size p
-        in assert (good res) res
-        -}
 
 -- The chunk must be nonempty
 divideParted' :: Ord a => StdGen -> Int -> Parted a -> Chunk a -> Parted a -> StrictTriple (Parted a) (Parted a) StdGen
@@ -295,6 +302,10 @@ divideParted' g i before during after
 divideParted' g i before (ChunkSorted s) after
   = case splitSmallArrayAt i s of
       left :*: right -> TripleS (before `snocTree` ChunkSorted left) (ChunkSorted right `consTree` after) g
+divideParted' g i before (ChunkUnsorted (Single ar)) after
+  | length ar <= 256 -- 128
+  , l :*: r <- sortSplitArray compare i ar
+  = TripleS (before `snocTree` ChunkSorted l) (ChunkSorted r `consTree` after) g
 divideParted' g i before (ChunkUnsorted s) after
   = case splitTreeN i broken of
       Split l m r -> divideParted' g' (i - size l) (before `appendTree0` l) m (r `appendTree0` after)
@@ -307,7 +318,10 @@ divideParted' g i before (ChunkUnsorted s) after
       -- of each new array for an equal bucket instead of just chaining a new
       -- one of the same size? I'll probably leave those experiments for much
       -- later.
-      al <- newArrayLists (max 2 (min 1024 (size s `quot` 5))) (max 2 (min 1024 (size s `quot` 8))) pivots
+      let (szb, sze)
+           | size s < 1000 = (max 2 (size s `quot` 2), max 2 (size s `quot` 4))
+           | otherwise = (max 2 (min (size s `quot` 5) 2048), max 2 (min (size s `quot` 8) 2048))
+      al <- newArrayLists szb sze pivots
       mapM_ (mapM_ (`AL.insert` al)) s
       AL.unsafeToChunks al
 
@@ -320,21 +334,25 @@ partitionSequence g s =  broken :*: g'
       mapM_ (`AL.insert` al) s
       AL.unsafeToChunks al
 
--- ewArrayLists !szb !sze pivots_list
 {-
-  | size s >= 1024 = case sampleBuckets g s of
-      buckets :*: g' -> divideBuckets g' i before buckets after
-  | otherwise = case choosePivot g s of
-      pivot :*: g' -> case partitionSeq pivot s of
-        TripleS less same more
-          | i < length less
-          -> divideParted' g' i before (ChunkUnsorted less) (ChunkSorted same <<| ChunkUnsorted more <<| after)
-          | let i' = i - length less
-          , i' < length same
-          -> divideParted' g' i' (before |>> ChunkUnsorted less) (ChunkSorted same) (ChunkUnsorted more <<| after)
-          | let i' = i - length less - length same
-          -> divideParted' g' i' (before |>> ChunkUnsorted less |>> ChunkSorted same) (ChunkUnsorted more) after
-          -}
+-- | Sort an array and split it at the given point. These two operations are
+-- combined because we may be able to save some copying and/or allocation that way.
+-- TODO: Use an actual array sort here! I suspect a merge sort will be a reasonable
+-- choice.
+sortSplitArray :: Comparison a -> Int -> SmallArray a -> StrictPair (SmallArray a) (SmallArray a)
+sortSplitArray cmp i sa = smallArrayFromListN i left_list :*: smallArrayFromListN (sizeofSmallArray sa - i) right_list
+  where
+    sorted_list = L.sortBy cmp (F.toList sa)
+    (left_list, right_list) = L.splitAt i sorted_list
+    -}
+
+{-
+sortArray :: Comparison a -> SmallArray a -> SmallArray a
+sortArray cmp sa = smallArrayFromListN (sizeofSmallArray sa) (L.sortBy cmp (F.toList sa))
+-}
+
+type Comparison a = a -> a -> Ordering
+
 
 -- | Split a small array in two. The split point should be in the *interior* of
 -- the array, because we don't want empty chunks. This is checked by assertion
@@ -342,78 +360,3 @@ partitionSequence g s =  broken :*: g'
 splitSmallArrayAt :: Int -> SmallArray a -> StrictPair (SmallArray a) (SmallArray a)
 splitSmallArrayAt i ar = assert (i > 0 && i < sizeofSmallArray ar) $
   cloneSmallArray ar 0 i :*: cloneSmallArray ar i (sizeofSmallArray ar - i)
-
-{-
-
--- Take three splitters at the quartiles of a 15-element sample.
-sampleBuckets :: Ord a => StdGen -> Seq a -> StrictPair [Chunk a] StdGen
-sampleBuckets g s =
-  case uniformListR 15 (0, length s - 1) g of
-    (indices, g') ->
-      let sample = L.sort (fmap (s `index`) indices)
-      in case sample of
-        _ : _ : _ : p1 : _ : _ : _ : p2 : _ : _ : _ : p3 : _ -> partitionFour p1 p2 p3 s :*: g'
-        _ -> error "Length mismatch"
-
--- Four ranges and a separate bucket for each splitter's equal keys.
-data BucketLists a = BucketLists ![a] ![a] ![a] ![a] ![a] ![a] ![a]
-
--- TODO: This AI-generated partitioning code isn't very nice, and I'd very much
--- like to be rid of it. Some ideas:
---
--- 1. Use arrays instead of lists, and don't convert the unsorted ones to sequences.
---    We don't really get anything from the conversion to sequences, except
---    more uniformity between the first and subsequent passes. I doubt that's worth
---    all the allocation.
---
--- 2. Use lists as here, but don't convert them to sequences; the issue with
---    that approach is that is suggests swapping directions back and forth by level,
---    and is especially awkward if we want to use a "deserialization" approach near
---    the leaves.
---
--- 3. Switch from a giant tuple to an array-based binary search tree thingy, with
---    the buckets represented by an array of (doubling) arrays. It could even be
---    a pointer-based binary tree of doubling arrays, but that seems to bring in
---    even more indirection.
-
-
-partitionFour :: Ord a => a -> a -> a -> Seq a -> [Chunk a]
-partitionFour low mid high s =
-  case foldr' go (BucketLists [] [] [] [] [] [] []) s of
-    BucketLists belowLow equalLow lowToMid equalMid midToHigh equalHigh aboveHigh ->
-      [ ChunkUnsorted (S.fromList belowLow)
-      , ChunkSorted   (S.fromList equalLow)
-      , ChunkUnsorted (S.fromList lowToMid)
-      , ChunkSorted   (S.fromList equalMid)
-      , ChunkUnsorted (S.fromList midToHigh)
-      , ChunkSorted   (S.fromList equalHigh)
-      , ChunkUnsorted (S.fromList aboveHigh)
-      ]
-  where
-    go x (BucketLists belowLow equalLow lowToMid equalMid midToHigh equalHigh aboveHigh) =
-      case compare x mid of
-        LT -> case compare x low of
-          LT -> BucketLists (x : belowLow) equalLow lowToMid equalMid midToHigh equalHigh aboveHigh
-          EQ -> BucketLists belowLow (x : equalLow) lowToMid equalMid midToHigh equalHigh aboveHigh
-          GT -> BucketLists belowLow equalLow (x : lowToMid) equalMid midToHigh equalHigh aboveHigh
-        EQ -> BucketLists belowLow equalLow lowToMid (x : equalMid) midToHigh equalHigh aboveHigh
-        GT -> case compare x high of
-          LT -> BucketLists belowLow equalLow lowToMid equalMid (x : midToHigh) equalHigh aboveHigh
-          EQ -> BucketLists belowLow equalLow lowToMid equalMid midToHigh (x : equalHigh) aboveHigh
-          GT -> BucketLists belowLow equalLow lowToMid equalMid midToHigh equalHigh (x : aboveHigh)
-          -}
-
-{-
--- Refine the bucket containing the cut and keep the others for later cuts.
-divideBuckets :: Ord a => StdGen -> Int -> Parted a -> [Chunk a] -> Parted a -> StrictTriple (Parted a) (Parted a) StdGen
--- TODO: foldr with a strict function (<<|) is fishy. Should we reverse the order of the output
--- from partitionFour so we can use a strict left fold instead? That will lead to us counting
--- down or something, which is annoying, but maybe better. All that said, the performance cost
--- of this awkwardness is minimal; we're only dealing with seven buckets.
-divideBuckets g 0 before buckets after = TripleS before (foldr (<<|) after buckets) g
-divideBuckets g i before (bucket : buckets) after
-  | i < size bucket = divideParted' g i before bucket (foldr (<<|) after buckets)
-  | otherwise = divideBuckets g (i - size bucket) (before |>> bucket) buckets after
-divideBuckets _ _ _ [] _ = error "divideBuckets: rank outside the chunk"
--}
-

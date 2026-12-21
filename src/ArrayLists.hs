@@ -3,7 +3,7 @@
 {-# LANGUAGE ViewPatterns #-}
 {-# OPTIONS_GHC -fno-warn-orphans #-} -- TODO: Use our own Sized class instead?
 
-{-  OPTIONS_GHC -ddump-simpl #-}
+{- OPTIONS_GHC -ddump-simpl #-}
 
 module ArrayLists (Chunk (..), ArrayLists, newArrayLists, insert, unsafeToChunks) where
 
@@ -36,6 +36,7 @@ instance Sized (SmallArray a) where
 data ArrayLists s a = ArrayLists {
     _between_size :: !Int  -- The size of each array of elements not equal to pivots
   , _equal_size   :: !Int  -- The size of each array of elements equal to a pivot
+     -- TODO Check whether we'd be better of using Word32 here
   , _cursors :: !(MutablePrimArray s Word16) -- The position within each array we're currently constructing
   , _in_progress :: !(SmallMutableUnliftedArray s (SmallMutableArray s a)) -- The arrays we're currently writing to
   , _complete :: !(SmallMutableArray s (FingerTree (SmallArray a))) -- The finished arrays
@@ -61,6 +62,10 @@ traverseUnliftedWithIndex f t = smallUnliftedArrayFromList <$> traverse (uncurry
 -}
 
 newArrayLists :: Int -> Int -> [a] -> ST s (ArrayLists s a)
+newArrayLists !szb !sze !_pivots_list
+  | szb > fromIntegral (maxBound :: Word16) ||
+      sze > fromIntegral (maxBound :: Word16)
+  = error "Chunk sizes must fit in Word16"
 newArrayLists !szb !sze pivots_list = do
   let
     num_pivots = length pivots_list

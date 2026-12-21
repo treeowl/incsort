@@ -1,7 +1,7 @@
 {-# LANGUAGE TypeApplications #-}
 module Main where
 import System.Random
-import Data.Sequence (index, fromList)
+import Data.Sequence (fromList)
 import qualified Data.Sequence as S
 
 main :: IO ()

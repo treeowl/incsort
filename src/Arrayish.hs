@@ -1,18 +1,9 @@
 {-# language BangPatterns #-}
-{-# language DeriveFunctor #-}
 {-# language ScopedTypeVariables #-}
 {-# LANGUAGE GADTs #-}
 
--- for debugging
-{-# language StandaloneDeriving #-}
-{-# language FlexibleInstances #-}
-{-# language FlexibleContexts #-}
-{-# language UndecidableInstances #-}
-{-# language TypeOperators #-}
-{-# OPTIONS_GHC -Wno-orphans #-}
-
-
 {- OPTIONS_GHC -ddump-simpl #-}
+
 module Arrayish {- (incSort) -} where
 
 import Data.Sequence.Internal
@@ -20,7 +11,6 @@ import Data.Sequence.Internal
   , FingerTree (..)
   , Node (..)
   , Digit (..)
-  , Sized (..)
   , Elem (..)
   )
 import qualified Data.Sequence as S
@@ -35,23 +25,13 @@ import qualified ArrayLists as AL
 import Data.Primitive.SmallArray
 import SeqInternals
 import Control.Monad.ST (runST)
-import qualified Data.Foldable as F
 import MergeSort (sortSplitArray)
 
-deriving instance Show a => Show (FingerTree a)
-deriving instance Show a => Show (Node a)
-deriving instance Show a => Show (Elem a)
-deriving instance Show a => Show (Digit a)
 
 -- A tree of chunks annotated by total length. Every element in a chunk is
 -- less than or equal to every element in the following chunks.
 type Parted a = FingerTree (Chunk a)
 
---data Sortedness = Unsorted | Sorted
---  deriving (Show)
-
--- TODO: I think we want to do something special with the Nodes whose children are
--- Elems so we don't end up allocating thunks to unpack singletons.
 incSort :: Ord a => StdGen -> Seq a -> Seq a
 incSort !_g (Seq EmptyT) = S.empty
 incSort !_g s@(Seq (Single _)) = s
@@ -161,28 +141,6 @@ buildSmallItem (Succ depth) mSize i sa = Node3 mSize l m r
     !r = buildSmallItem depth mSize' (i + 2*mSize') sa
     mSize' = mSize `quot` 3
 
-
-{-
--- TODO: choose sample size cutoffs much more carefully. I suspect we'll want
--- to go up to 7-element samples at some size, and *possibly* even larger ones.
--- My intuition: the larger the sequence, the more expensive it is to choose a
--- "bad" pivot.
-choosePivot :: Ord a => StdGen -> Seq a -> StrictPair a StdGen
-choosePivot g s
-  | length s < 100
-  = case uniformR (0, length s - 1) g
-      of
-        (i, g') -> (s `index` i) :*: g'
-  | length s < 1000
-  = case uniformListR 3 (0, length s - 1) g
-      of
-        (candindices, g') -> (L.sort (fmap (s `index`) candindices) !! 1) :*: g'
-  | otherwise
-  = case uniformListR 5 (0, length s - 1) g
-      of
-        (candindices, g') -> (L.sort (fmap (s `index`) candindices) !! 2) :*: g'
-        -}
-
 -- Select pivots from an unordered chunk
 choosePivots :: Ord a => StdGen -> FingerTree (SmallArray a) -> StrictPair [a] StdGen
 choosePivots g s =
@@ -208,9 +166,6 @@ choosePivots g s =
     -- worth worrying about?
 
     (target_pivots, over_sample)
-      -- TODO: Try even larger targets and over-samples for really big chunks?
-      -- Note: if we decide to grow them indefinitely, then we have to be very
-      -- careful about the rate lest we lose the desired big-O performance.
       | size_s < 1000 = (1, 1)
       | size_s < 5000 = (3,3)
       | otherwise = (7, 3)
@@ -222,7 +177,7 @@ indexUnsorted ft i =
 
 
 -- Choose pivots from the initial sequence. This should probably be merged with
--- choosePivots, but I'm trying to avoid language extensions that containers
+-- choosePivots, but I'm trying to avoid too many language extensions that containers
 -- eschews.
 choosePivotsSeq :: Ord a => StdGen -> Seq a -> StrictPair [a] StdGen
 choosePivotsSeq g s =
@@ -248,11 +203,9 @@ choosePivotsSeq g s =
     -- worth worrying about?
 
     (target_pivots, over_sample)
-      -- TODO: Try even larger targets and over-samples for really big chunks?
-      -- Note: if we decide to grow them indefinitely, then we have to be very
-      -- careful about the rate lest we lose the desired big-O performance.
       | size_s < 1000 = (1, 1)
-      | otherwise = (3, 3)
+      | size_s < 5000 = (3,3)
+      | otherwise = (7, 3)
 
 -- | Given an ascending list, produce a *strictly* ascending one by dropping
 -- all but one element of each run of duplicates.

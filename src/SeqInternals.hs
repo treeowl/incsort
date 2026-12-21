@@ -4,8 +4,36 @@
 -- and sometimes with the wrong type. We also grab the validity test from the
 -- testing code.
 module SeqInternals where
-import Data.Sequence.Internal
+import Data.Sequence.Internal hiding (Sized (..))
+import Data.Primitive.SmallArray (SmallArray, sizeofSmallArray)
 
+-- We copy this instead of using the native version to avoid an orphan instance for
+-- Sized (SmallArray a). We could also wrap that in a newtype, but it seems like a
+-- pain.
+class Sized a where
+  size :: a -> Int
+
+instance Sized (Elem a) where
+  size _ = 1
+
+instance Sized a => Sized (FingerTree a) where
+  size EmptyT = 0
+  size (Single a) = size a
+  size (Deep n _ _ _) = n
+
+instance Sized a => Sized (Digit a) where
+  size (One a) = size a
+  size (Two a b) = size a + size b
+  size (Three a b c) = size a + size b + size c
+  size (Four a b c d) = size a + size b + size c + size d
+
+instance Sized (Node a) where
+  size (Node2 s _ _) = s
+  size (Node3 s _ _ _) = s
+
+instance Sized (SmallArray a) where
+  size sa = sizeofSmallArray sa
+  
 -- CAUTION: Split should only be used for *data* like Node or Seq, not for
 -- Elem. Otherwise, it will force things illegitimately.
 data Split a = Split !(FingerTree a) !a !(FingerTree a)
@@ -170,7 +198,7 @@ pullR s pr m = case viewRTree m of
 data ViewLTree a = ConsLTree a (FingerTree a) | EmptyLTree
 data ViewRTree a = SnocRTree (FingerTree a) a | EmptyRTree
 
-{-# SPECIALIZE viewLTree :: FingerTree (Elem a) -> ViewLTree (Elem a) #-}
+{- SPECIALIZE viewLTree :: FingerTree (Elem a) -> ViewLTree (Elem a) #-}
 {-# SPECIALIZE viewLTree :: FingerTree (Node a) -> ViewLTree (Node a) #-}
 viewLTree       :: Sized a => FingerTree a -> ViewLTree a
 viewLTree EmptyT                = EmptyLTree
@@ -183,7 +211,7 @@ viewLTree (Deep s (Three a b c) m sf) =
 viewLTree (Deep s (Four a b c d) m sf) =
     ConsLTree a (Deep (s - size a) (Three b c d) m sf)
 
-{-# SPECIALIZE viewRTree :: FingerTree (Elem a) -> ViewRTree (Elem a) #-}
+{- SPECIALIZE viewRTree :: FingerTree (Elem a) -> ViewRTree (Elem a) #-}
 {-# SPECIALIZE viewRTree :: FingerTree (Node a) -> ViewRTree (Node a) #-}
 viewRTree       :: Sized a => FingerTree a -> ViewRTree a
 viewRTree EmptyT                = EmptyRTree
@@ -202,7 +230,7 @@ deep pr m sf    =  Deep (size pr + size m + size sf) pr m sf
 
 infixr 5 `consTree`
 infixl 5 `snocTree`
-{-# SPECIALIZE consTree :: Elem a -> FingerTree (Elem a) -> FingerTree (Elem a) #-}
+{- SPECIALIZE consTree :: Elem a -> FingerTree (Elem a) -> FingerTree (Elem a) #-}
 {-# SPECIALIZE consTree :: Node a -> FingerTree (Node a) -> FingerTree (Node a) #-}
 consTree        :: Sized a => a -> FingerTree a -> FingerTree a
 consTree a EmptyT       = Single a
@@ -220,7 +248,7 @@ consTree a (Deep s (Two b c) m sf) =
 consTree a (Deep s (One b) m sf) =
     Deep (size a + s) (Two a b) m sf
 
-{-# SPECIALIZE snocTree :: FingerTree (Elem a) -> Elem a -> FingerTree (Elem a) #-}
+{- SPECIALIZE snocTree :: FingerTree (Elem a) -> Elem a -> FingerTree (Elem a) #-}
 {-# SPECIALIZE snocTree :: FingerTree (Node a) -> Node a -> FingerTree (Node a) #-}
 snocTree        :: Sized a => FingerTree a -> a -> FingerTree a
 snocTree EmptyT a       =  Single a
@@ -237,7 +265,7 @@ snocTree (Deep s pr m (One a)) b =
 
 data Place a = Place !Int a
 
-{-# SPECIALIZE lookupTree :: Int -> FingerTree (Elem a) -> Place (Elem a) #-}
+{- SPECIALIZE lookupTree :: Int -> FingerTree (Elem a) -> Place (Elem a) #-}
 {-# SPECIALIZE lookupTree :: Int -> FingerTree (Node a) -> Place (Node a) #-}
 lookupTree :: Sized a => Int -> FingerTree a -> Place a
 lookupTree !_ EmptyT = error "lookupTree of empty tree"
@@ -251,7 +279,7 @@ lookupTree i (Deep _ pr m sf)
     spr     = size pr
     spm     = spr + size m
 
-{-# SPECIALIZE lookupNode :: Int -> Node (Elem a) -> Place (Elem a) #-}
+{- SPECIALIZE lookupNode :: Int -> Node (Elem a) -> Place (Elem a) #-}
 {-# SPECIALIZE lookupNode :: Int -> Node (Node a) -> Place (Node a) #-}
 lookupNode :: Sized a => Int -> Node a -> Place a
 lookupNode i (Node2 _ a b)
@@ -267,7 +295,7 @@ lookupNode i (Node3 _ a b c)
     sa      = size a
     sab     = sa + size b
 
-{-# SPECIALIZE lookupDigit :: Int -> Digit (Elem a) -> Place (Elem a) #-}
+{- SPECIALIZE lookupDigit :: Int -> Digit (Elem a) -> Place (Elem a) #-}
 {-# SPECIALIZE lookupDigit :: Int -> Digit (Node a) -> Place (Node a) #-}
 lookupDigit :: Sized a => Int -> Digit a -> Place a
 lookupDigit i (One a) = Place i a
@@ -295,7 +323,7 @@ lookupDigit i (Four a b c d)
 
 
 
-{-# SPECIALIZE appendTree0 :: FingerTree (Elem a) -> FingerTree (Elem a) -> FingerTree (Elem a) #-}
+{- SPECIALIZE appendTree0 :: FingerTree (Elem a) -> FingerTree (Elem a) -> FingerTree (Elem a) #-}
 appendTree0 :: Sized a => FingerTree a -> FingerTree a -> FingerTree a
 appendTree0 EmptyT xs =
     xs
@@ -309,7 +337,7 @@ appendTree0 (Deep s1 pr1 m1 sf1) (Deep s2 pr2 m2 sf2) =
     Deep (s1 + s2) pr1 m sf2
   where !m = addDigits0 m1 sf1 pr2 m2
 
-{-# SPECIALIZE addDigits0 :: FingerTree (Node (Elem a)) -> Digit (Elem a) -> Digit (Elem a) -> FingerTree (Node (Elem a)) -> FingerTree (Node (Elem a)) #-}
+{- SPECIALIZE addDigits0 :: FingerTree (Node (Elem a)) -> Digit (Elem a) -> Digit (Elem a) -> FingerTree (Node (Elem a)) -> FingerTree (Node (Elem a)) #-}
 addDigits0 :: Sized a => FingerTree (Node a) -> Digit a -> Digit a -> FingerTree (Node a) -> FingerTree (Node a)
 addDigits0 m1 (One a) (One b) m2 =
     appendTree1 m1 (node2 a b) m2

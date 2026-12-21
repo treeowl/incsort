@@ -9,7 +9,6 @@
 {-# language FlexibleContexts #-}
 {-# language UndecidableInstances #-}
 {-# language TypeOperators #-}
-{-# OPTIONS_GHC -Wno-orphans #-}
 
 
 {- OPTIONS_GHC -ddump-simpl #-}

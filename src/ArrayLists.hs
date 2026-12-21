@@ -1,7 +1,6 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE ViewPatterns #-}
-{-# OPTIONS_GHC -fno-warn-orphans #-} -- TODO: Use our own Sized class instead?
 
 {- OPTIONS_GHC -ddump-simpl #-}
 
@@ -10,15 +9,11 @@ module ArrayLists (Chunk (..), ArrayLists, newArrayLists, insert, unsafeToChunks
 import Data.Primitive.SmallArray
 import Data.Primitive.PrimArray
 import Data.Primitive.Unlifted.SmallArray
---import Data.Primitive.Unlifted.Class
-import Control.Monad.ST (ST) -- , runST, stToIO)
+import Control.Monad.ST (ST)
 import Data.Foldable (for_)
--- import Data.Traversable (for)
 import Data.Word (Word16)
---import Data.Sequence (Seq, (<|))
---import Debug.Trace
 import SeqInternals
-import Data.Sequence.Internal (FingerTree (..), Sized (..))
+import Data.Sequence.Internal (FingerTree (..))
 import Control.Monad (when)
 
 data Chunk a
@@ -28,9 +23,6 @@ data Chunk a
 instance Sized (Chunk a) where
   size (ChunkSorted ar) = sizeofSmallArray ar
   size (ChunkUnsorted ars) = size ars
-
-instance Sized (SmallArray a) where
-  size = sizeofSmallArray
 
 -- A binary search tree with static keys representing the pivots.
 data ArrayLists s a = ArrayLists {

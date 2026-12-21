@@ -3,14 +3,6 @@
 {-# language ScopedTypeVariables #-}
 {-# LANGUAGE GADTs #-}
 
--- for debugging
-{-# language StandaloneDeriving #-}
-{-# language FlexibleInstances #-}
-{-# language FlexibleContexts #-}
-{-# language UndecidableInstances #-}
-{-# language TypeOperators #-}
-
-{- OPTIONS_GHC -ddump-simpl #-}
 module Simplified (incSort) where
 
 import Data.Sequence.Internal

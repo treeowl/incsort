@@ -27,9 +27,6 @@ type Parted a = FingerTree (Chunk a)
 data Chunk a = ChunkSorted !(Seq a) | ChunkUnsorted !(Seq a)
   deriving (Show)
 
---data Sortedness = Unsorted | Sorted
---  deriving (Show)
-
 instance Sized (Chunk a) where
   size (ChunkSorted s) = length s
   size (ChunkUnsorted s) = length s
